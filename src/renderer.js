@@ -11,6 +11,46 @@ import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector';
 const BASE_URL = import.meta.env.BASE_URL || '/';
 const LIGHT_MOVE_STEP = 0.5;
 
+// Build a checkerboard texture in memory (no image file needed)
+function createCheckerboardTexture(scene, size, color_a, color_b) {
+    let data = new Uint8Array(size * size * 3);
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            let color = ((x + y) % 2 === 0) ? color_a : color_b;
+            let idx = 3 * (y * size + x);
+            data[idx] = color[0];
+            data[idx + 1] = color[1];
+            data[idx + 2] = color[2];
+        }
+    }
+    // nearest sampling keeps the squares crisp instead of blurring them
+    let texture = RawTexture.CreateRGBTexture(data, size, size, scene, true, false,
+                                              Texture.NEAREST_SAMPLINGMODE);
+    texture.wrapU = Texture.WRAP_ADDRESSMODE;
+    texture.wrapV = Texture.WRAP_ADDRESSMODE;
+    return texture;
+}
+
+// Build a vertical stripe texture in memory
+function createStripeTexture(scene, size, color_a, color_b) {
+    let data = new Uint8Array(size * size * 3);
+    for (let y = 0; y < size; y++) {
+        for (let x = 0; x < size; x++) {
+            let color = (x % 2 === 0) ? color_a : color_b;
+            let idx = 3 * (y * size + x);
+            data[idx] = color[0];
+            data[idx + 1] = color[1];
+            data[idx + 2] = color[2];
+        }
+    }
+    // nearest sampling keeps the squares crisp instead of blurring them
+    let texture = RawTexture.CreateRGBTexture(data, size, size, scene, true, false,
+                                              Texture.NEAREST_SAMPLINGMODE);
+    texture.wrapU = Texture.WRAP_ADDRESSMODE;
+    texture.wrapV = Texture.WRAP_ADDRESSMODE;
+    return texture;
+}
+
 class Renderer {
     constructor(canvas, engine, material_callback, ground_mesh_callback) {
         this.canvas = canvas;
@@ -24,6 +64,28 @@ class Renderer {
                 ground_mesh: null,
                 camera: null,
                 ambient: new Color3(0.2, 0.2, 0.2),
+                lights: [],
+                models: []
+            },
+            {
+                scene: new Scene(this.engine),
+                background_color: new Color4(0.05, 0.05, 0.12, 1.0),
+                materials: null,
+                ground_subdivisions: [50, 50],
+                ground_mesh: null,
+                camera: null,
+                ambient: new Color3(0.12, 0.12, 0.15),
+                lights: [],
+                models: []
+            },
+            {
+                scene: new Scene(this.engine),
+                background_color: new Color4(0.12, 0.09, 0.07, 1.0),
+                materials: null,
+                ground_subdivisions: [50, 50],
+                ground_mesh: null,
+                camera: null,
+                ambient: new Color3(0.18, 0.15, 0.12),
                 lights: [],
                 models: []
             }
@@ -121,6 +183,202 @@ class Renderer {
             // ...
 
             // update uniforms in shader programs
+            this.updateShaderUniforms(scene_idx, materials['illum_' + this.shading_alg]);
+            this.updateShaderUniforms(scene_idx, materials['ground_' + this.shading_alg]);
+        });
+    }
+
+    createScene1(scene_idx) {
+        let current_scene = this.scenes[scene_idx];
+        let scene = current_scene.scene;
+        let materials = current_scene.materials;
+        let ground_mesh = current_scene.ground_mesh;
+
+        // Set scene-wide / environment values
+        scene.clearColor = current_scene.background_color;
+        scene.ambientColor = current_scene.ambient;
+        scene.useRightHandedSystem = true;
+
+        // Create camera
+        current_scene.camera = new UniversalCamera('camera', new Vector3(0.0, 3.0, 12.0), scene);
+        current_scene.camera.setTarget(new Vector3(0.0, 1.0, 0.0));
+        current_scene.camera.upVector = new Vector3(0.0, 1.0, 0.0);
+        current_scene.camera.attachControl(this.canvas, true);
+        current_scene.camera.fov = 35.0 * (Math.PI / 180);
+        current_scene.camera.minZ = 0.1;
+        current_scene.camera.maxZ = 100.0;
+
+        // Three colored point lights
+        let light_setup = [
+            {position: new Vector3(-4.0, 2.5, 4.0), color: new Color3(1.0, 0.2, 0.2)},
+            {position: new Vector3( 0.0, 3.0, 5.0), color: new Color3(0.2, 1.0, 0.3)},
+            {position: new Vector3( 4.0, 2.5, 4.0), color: new Color3(0.3, 0.4, 1.0)}
+        ];
+        light_setup.forEach((setup, i) => {
+            let light = new PointLight('light' + i, setup.position, scene);
+            light.diffuse = setup.color;
+            light.specular = setup.color;
+            current_scene.lights.push(light);
+        });
+
+        // Textures
+        let white_texture = RawTexture.CreateRGBTexture(new Uint8Array([255, 255, 255]), 1, 1, scene);
+        let checker_texture = createCheckerboardTexture(scene, 2, [235, 235, 235], [40, 40, 40]);
+        let ground_heightmap = new Texture(BASE_URL + 'heightmaps/default.png', scene);
+
+        // Checkered ground - texture only, no color tint
+        ground_mesh.scaling = new Vector3(24.0, 1.0, 24.0);
+        ground_mesh.metadata = {
+            mat_color: new Color3(1.0, 1.0, 1.0),
+            mat_texture: checker_texture,
+            mat_specular: new Color3(0.25, 0.25, 0.25),
+            mat_shininess: 8,
+            texture_scale: new Vector2(12.0, 12.0),
+            height_scalar: 0.0,
+            heightmap: ground_heightmap
+        }
+        ground_mesh.material = materials['ground_' + this.shading_alg];
+
+        // Colored only - plain white texture, shiny
+        let sphere = CreateSphere('sphere', {segments: 32}, scene);
+        sphere.position = new Vector3(-2.5, 1.0, 0.0);
+        sphere.scaling = new Vector3(2.0, 2.0, 2.0);
+        sphere.metadata = {
+            mat_color: new Color3(0.85, 0.75, 0.15),
+            mat_texture: white_texture,
+            mat_specular: new Color3(1.0, 1.0, 1.0),
+            mat_shininess: 64,
+            texture_scale: new Vector2(1.0, 1.0)
+        }
+        sphere.material = materials['illum_' + this.shading_alg];
+        current_scene.models.push(sphere);
+
+        // Textured only - white color so the texture shows through unchanged
+        let box = CreateBox('box', {size: 2}, scene);
+        box.position = new Vector3(0.5, 1.0, 0.0);
+        box.metadata = {
+            mat_color: new Color3(1.0, 1.0, 1.0),
+            mat_texture: checker_texture,
+            mat_specular: new Color3(0.3, 0.3, 0.3),
+            mat_shininess: 8,
+            texture_scale: new Vector2(2.0, 2.0)
+        }
+        box.material = materials['illum_' + this.shading_alg];
+        current_scene.models.push(box);
+
+        // Colored AND textured, with non-uniform scaling
+        let pillar = CreateBox('pillar', {size: 1}, scene);
+        pillar.position = new Vector3(3.5, 1.5, 0.0);
+        pillar.scaling = new Vector3(0.8, 3.0, 0.8);
+        pillar.metadata = {
+            mat_color: new Color3(0.35, 0.85, 0.80),
+            mat_texture: checker_texture,
+            mat_specular: new Color3(0.6, 0.6, 0.6),
+            mat_shininess: 32,
+            texture_scale: new Vector2(1.0, 3.0)
+        }
+        pillar.material = materials['illum_' + this.shading_alg];
+        current_scene.models.push(pillar);
+
+        // Animation function - called before each frame gets rendered
+        scene.onBeforeRenderObservable.add(() => {
+            this.updateShaderUniforms(scene_idx, materials['illum_' + this.shading_alg]);
+            this.updateShaderUniforms(scene_idx, materials['ground_' + this.shading_alg]);
+        });
+    }
+
+    createScene2(scene_idx) {
+        let current_scene = this.scenes[scene_idx];
+        let scene = current_scene.scene;
+        let materials = current_scene.materials;
+        let ground_mesh = current_scene.ground_mesh;
+
+        // Set scene-wide / environment values
+        scene.clearColor = current_scene.background_color;
+        scene.ambientColor = current_scene.ambient;
+        scene.useRightHandedSystem = true;
+
+        // Create camera
+        current_scene.camera = new UniversalCamera('camera', new Vector3(0.0, 4.0, 14.0), scene);
+        current_scene.camera.setTarget(new Vector3(0.0, 1.5, 0.0));
+        current_scene.camera.upVector = new Vector3(0.0, 1.0, 0.0);
+        current_scene.camera.attachControl(this.canvas, true);
+        current_scene.camera.fov = 35.0 * (Math.PI / 180);
+        current_scene.camera.minZ = 0.1;
+        current_scene.camera.maxZ = 100.0;
+
+        // Five point lights spread across the terrain
+        let light_setup = [
+            {position: new Vector3(-6.0, 3.0,  2.0), color: new Color3(1.0, 0.55, 0.15)},
+            {position: new Vector3(-2.0, 2.0,  5.0), color: new Color3(0.9, 0.9, 0.7)},
+            {position: new Vector3( 2.0, 4.0,  1.0), color: new Color3(0.4, 0.6, 1.0)},
+            {position: new Vector3( 6.0, 2.5,  4.0), color: new Color3(1.0, 0.3, 0.6)},
+            {position: new Vector3( 0.0, 6.0, -4.0), color: new Color3(0.5, 1.0, 0.5)}
+        ];
+        light_setup.forEach((setup, i) => {
+            let light = new PointLight('light' + i, setup.position, scene);
+            light.diffuse = setup.color;
+            light.specular = setup.color;
+            current_scene.lights.push(light);
+        });
+
+        // Textures
+        let white_texture = RawTexture.CreateRGBTexture(new Uint8Array([255, 255, 255]), 1, 1, scene);
+        let stripe_texture = createStripeTexture(scene, 2, [205, 170, 125], [120, 85, 55]);
+        let checker_texture = createCheckerboardTexture(scene, 2, [200, 200, 210], [90, 90, 100]);
+        let ground_heightmap = new Texture(BASE_URL + 'heightmaps/default.png', scene);
+
+        // Displaced terrain, colored AND textured
+        ground_mesh.scaling = new Vector3(30.0, 1.0, 30.0);
+        ground_mesh.metadata = {
+            mat_color: new Color3(0.55, 0.70, 0.45),
+            mat_texture: checker_texture,
+            mat_specular: new Color3(0.1, 0.1, 0.1),
+            mat_shininess: 2,
+            texture_scale: new Vector2(20.0, 20.0),
+            height_scalar: 2.5,
+            heightmap: ground_heightmap
+        }
+        ground_mesh.material = materials['ground_' + this.shading_alg];
+
+        // A row of objects with different materials and non-uniform scaling
+        let model_setup = [
+            {name: 'wide_box',  type: 'box',    position: new Vector3(-5.0, 1.0, 2.0),
+             scaling: new Vector3(3.0, 0.6, 1.2), color: new Color3(0.8, 0.2, 0.2),
+             texture: white_texture,  specular: new Color3(0.5, 0.5, 0.5), shininess: 16,
+             tex_scale: new Vector2(1.0, 1.0)},
+            {name: 'tall_box',  type: 'box',    position: new Vector3(-1.5, 2.0, 1.0),
+             scaling: new Vector3(0.9, 4.0, 0.9), color: new Color3(1.0, 1.0, 1.0),
+             texture: stripe_texture, specular: new Color3(0.2, 0.2, 0.2), shininess: 4,
+             tex_scale: new Vector2(1.0, 4.0)},
+            {name: 'flat_ball', type: 'sphere', position: new Vector3(2.0, 1.2, 2.0),
+             scaling: new Vector3(2.4, 1.0, 2.4), color: new Color3(0.4, 0.3, 0.9),
+             texture: checker_texture, specular: new Color3(0.9, 0.9, 0.9), shininess: 48,
+             tex_scale: new Vector2(3.0, 2.0)},
+            {name: 'big_ball',  type: 'sphere', position: new Vector3(5.5, 1.6, 0.5),
+             scaling: new Vector3(1.6, 1.6, 1.6), color: new Color3(0.95, 0.85, 0.35),
+             texture: white_texture,  specular: new Color3(1.0, 1.0, 1.0), shininess: 96,
+             tex_scale: new Vector2(1.0, 1.0)}
+        ];
+        model_setup.forEach((setup) => {
+            let model = (setup.type === 'sphere')
+                ? CreateSphere(setup.name, {segments: 32}, scene)
+                : CreateBox(setup.name, {size: 1}, scene);
+            model.position = setup.position;
+            model.scaling = setup.scaling;
+            model.metadata = {
+                mat_color: setup.color,
+                mat_texture: setup.texture,
+                mat_specular: setup.specular,
+                mat_shininess: setup.shininess,
+                texture_scale: setup.tex_scale
+            }
+            model.material = materials['illum_' + this.shading_alg];
+            current_scene.models.push(model);
+        });
+
+        // Animation function - called before each frame gets rendered
+        scene.onBeforeRenderObservable.add(() => {
             this.updateShaderUniforms(scene_idx, materials['illum_' + this.shading_alg]);
             this.updateShaderUniforms(scene_idx, materials['ground_' + this.shading_alg]);
         });
