@@ -33,15 +33,16 @@ void main() {
     // Ambient
     vec3 light_total = ambient * material_color;
 
-    // First point light only
-    vec3 L = normalize(light_positions[0] - model_position);
-    float n_dot_l = max(dot(N, L), 0.0);
-    vec3 R = normalize(2.0 * n_dot_l * N - L);
-    float r_dot_v = max(dot(R, V), 0.0);
+    // Diffuse + specular from every point light in the scene
+    for (int i = 0; i < num_lights; i++) {
+        vec3 L = normalize(light_positions[i] - model_position);
+        float n_dot_l = max(dot(N, L), 0.0);
+        vec3 R = normalize(2.0 * n_dot_l * N - L);
+        float r_dot_v = max(dot(R, V), 0.0);
 
-    // Diffuse + specular
-    light_total += light_colors[0] * (material_color * n_dot_l +
-                                      mat_specular * pow(r_dot_v, mat_shininess));
+        light_total += light_colors[i] * (material_color * n_dot_l +
+                                          mat_specular * pow(r_dot_v, mat_shininess));
+    }
 
     // Color
     FragColor = vec4(clamp(light_total, 0.0, 1.0), 1.0);
