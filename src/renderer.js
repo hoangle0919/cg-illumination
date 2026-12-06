@@ -9,6 +9,7 @@ import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
 import { Vector2, Vector3 } from '@babylonjs/core/Maths/math.vector';
 
 const BASE_URL = import.meta.env.BASE_URL || '/';
+const LIGHT_MOVE_STEP = 0.5;
 
 class Renderer {
     constructor(canvas, engine, material_callback, ground_mesh_callback) {
@@ -30,6 +31,10 @@ class Renderer {
         this.active_scene = 0;
         this.active_light = 0;
         this.shading_alg = 'gouraud';
+
+        document.addEventListener('keydown', (event) => {
+            this.moveActiveLight(event);
+        });
 
         this.scenes.forEach((scene, idx) => {
             scene.materials = material_callback(scene.scene);
@@ -168,6 +173,21 @@ class Renderer {
     setActiveLight(idx) {
         console.log(idx);
         this.active_light = idx;
+    }
+
+    moveActiveLight(event) {
+        let light = this.scenes[this.active_scene].lights[this.active_light];
+        if (light === undefined) {
+            return;
+        }
+        switch (event.key.toLowerCase()) {
+            case 'a': light.position.x -= LIGHT_MOVE_STEP; break;
+            case 'd': light.position.x += LIGHT_MOVE_STEP; break;
+            case 'f': light.position.y -= LIGHT_MOVE_STEP; break;
+            case 'r': light.position.y += LIGHT_MOVE_STEP; break;
+            case 'w': light.position.z -= LIGHT_MOVE_STEP; break;
+            case 's': light.position.z += LIGHT_MOVE_STEP; break;
+        }
     }
 }
 
