@@ -31,7 +31,7 @@ void main() {
     // Pass vertex normal onto the fragment shader
     model_normal = vec3(0.0, 1.0, 0.0);
     // Pass vertex texcoord onto the fragment shader
-    model_uv = uv;
+    model_uv = uv * texture_scale;
 
     // Transform and project vertex from 3D world-space to 2D screen-space
     gl_Position = projection * view * world_pos;
