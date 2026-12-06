@@ -106,3 +106,6 @@ dist
 # macOS AppleDouble files (exFAT SSD cannot store xattrs)
 ._*
 .DS_Store
+
+# dist/ is committed so GitHub Pages can serve the built site
+!dist/
