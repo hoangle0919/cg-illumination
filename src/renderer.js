@@ -3,6 +3,8 @@ import { UniversalCamera } from '@babylonjs/core/Cameras/universalCamera';
 import { PointLight } from '@babylonjs/core/Lights/pointLight';
 import { CreateSphere } from '@babylonjs/core/Meshes/Builders/sphereBuilder';
 import { CreateBox } from '@babylonjs/core/Meshes/Builders/boxBuilder';
+import { Mesh } from '@babylonjs/core/Meshes/mesh';
+import { VertexData } from '@babylonjs/core/Meshes/mesh.vertexData';
 import { Texture } from '@babylonjs/core/Materials/Textures/texture';
 import { RawTexture } from '@babylonjs/core/Materials/Textures/rawTexture';
 import { Color3, Color4 } from '@babylonjs/core/Maths/math.color';
@@ -49,6 +51,83 @@ function createStripeTexture(scene, size, color_a, color_b) {
     texture.wrapU = Texture.WRAP_ADDRESSMODE;
     texture.wrapV = Texture.WRAP_ADDRESSMODE;
     return texture;
+}
+
+// Custom model: a faceted gem (flat table on top, pointed bottom)
+// sides = 8 gives 8 (table) + 16 (crown) + 16 (girdle) + 8 (pavilion) = 48 triangles
+function createGemModel(name, scene, sides = 8) {
+    // rings from top to bottom: radius, height, texture v coordinate
+    const rings = [
+        {radius: 0.5, y:  0.75, v: 1.0},   // edge of the flat table
+        {radius: 1.0, y:  0.45, v: 0.75},  // top of the girdle
+        {radius: 1.0, y:  0.25, v: 0.6}    // bottom of the girdle
+    ];
+    const table_center = {pos: new Vector3(0.0, 0.75, 0.0)};
+    const apex = {pos: new Vector3(0.0, -0.75, 0.0)};
+
+    function ringPoint(ring, i) {
+        let angle = 2.0 * Math.PI * i / sides;
+        return {
+            pos: new Vector3(ring.radius * Math.cos(angle), ring.y, ring.radius * Math.sin(angle)),
+            uv: [i / sides, ring.v]
+        };
+    }
+
+    let positions = [];
+    let normals = [];
+    let uvs = [];
+    let indices = [];
+
+    // Each triangle gets its own 3 vertices so every facet has a flat normal
+    function addTriangle(a, b, c) {
+        let normal = Vector3.Cross(b.pos.subtract(a.pos), c.pos.subtract(a.pos));
+        let centroid = a.pos.add(b.pos).add(c.pos).scale(1.0 / 3.0);
+        // the gem is convex and contains the origin, so outward normals point away from it
+        if (Vector3.Dot(normal, centroid) < 0.0) {
+            [b, c] = [c, b];
+            normal = normal.negate();
+        }
+        normal.normalize();
+        [a, b, c].forEach((vert) => {
+            indices.push(positions.length / 3);
+            positions.push(vert.pos.x, vert.pos.y, vert.pos.z);
+            normals.push(normal.x, normal.y, normal.z);
+            uvs.push(vert.uv[0], vert.uv[1]);
+        });
+    }
+
+    for (let i = 0; i < sides; i++) {
+        let u_mid = (i + 0.5) / sides;
+
+        // table: fan around the top center
+        addTriangle({pos: table_center.pos, uv: [u_mid, 1.0]},
+                    ringPoint(rings[0], i), ringPoint(rings[0], i + 1));
+
+        // crown and girdle: two triangles per quad between neighboring rings
+        for (let k = 0; k < rings.length - 1; k++) {
+            let a0 = ringPoint(rings[k], i);
+            let a1 = ringPoint(rings[k], i + 1);
+            let b0 = ringPoint(rings[k + 1], i);
+            let b1 = ringPoint(rings[k + 1], i + 1);
+            addTriangle(a0, a1, b0);
+            addTriangle(b0, a1, b1);
+        }
+
+        // pavilion: fan down to the bottom point
+        addTriangle(ringPoint(rings[rings.length - 1], i),
+                    ringPoint(rings[rings.length - 1], i + 1),
+                    {pos: apex.pos, uv: [u_mid, 0.0]});
+    }
+
+    let gem = new Mesh(name, scene);
+    let vertex_data = new VertexData();
+    vertex_data.positions = positions;
+    vertex_data.normals = normals;
+    vertex_data.uvs = uvs;
+    vertex_data.indices = indices;
+    vertex_data.applyToMesh(gem);
+
+    return gem;
 }
 
 class Renderer {
@@ -176,6 +255,19 @@ class Renderer {
         box.material = materials['illum_' + this.shading_alg];
         current_scene.models.push(box);
 
+        // Custom gem model
+        let gem = createGemModel('gem', scene);
+        gem.position = new Vector3(3.5, 0.2, 0.5);
+        gem.metadata = {
+            mat_color: new Color3(0.70, 0.20, 0.85),
+            mat_texture: white_texture,
+            mat_specular: new Color3(0.9, 0.9, 0.9),
+            mat_shininess: 32,
+            texture_scale: new Vector2(1.0, 1.0)
+        }
+        gem.material = materials['illum_' + this.shading_alg];
+        current_scene.models.push(gem);
+
 
         // Animation function - called before each frame gets rendered
         scene.onBeforeRenderObservable.add(() => {
@@ -280,6 +372,19 @@ class Renderer {
         pillar.material = materials['illum_' + this.shading_alg];
         current_scene.models.push(pillar);
 
+        // Custom gem model - colored only, very shiny, in front of the others
+        let gem = createGemModel('gem', scene);
+        gem.position = new Vector3(-5, 0.75, 0.0);
+        gem.metadata = {
+            mat_color: new Color3(0.9, 0.9, 0.95),
+            mat_texture: white_texture,
+            mat_specular: new Color3(1.0, 1.0, 1.0),
+            mat_shininess: 96,
+            texture_scale: new Vector2(1.0, 1.0)
+        }
+        gem.material = materials['illum_' + this.shading_alg];
+        current_scene.models.push(gem);
+
         // Animation function - called before each frame gets rendered
         scene.onBeforeRenderObservable.add(() => {
             this.updateShaderUniforms(scene_idx, materials['illum_' + this.shading_alg]);
@@ -347,11 +452,11 @@ class Renderer {
              scaling: new Vector3(3.0, 0.6, 1.2), color: new Color3(0.8, 0.2, 0.2),
              texture: white_texture,  specular: new Color3(0.5, 0.5, 0.5), shininess: 16,
              tex_scale: new Vector2(1.0, 1.0)},
-            {name: 'tall_box',  type: 'box',    position: new Vector3(-1.5, 2.0, 1.0),
+            {name: 'tall_box',  type: 'box',    position: new Vector3(-2.5, 2.0, 1.0),
              scaling: new Vector3(0.9, 4.0, 0.9), color: new Color3(1.0, 1.0, 1.0),
              texture: stripe_texture, specular: new Color3(0.2, 0.2, 0.2), shininess: 4,
              tex_scale: new Vector2(1.0, 4.0)},
-            {name: 'flat_ball', type: 'sphere', position: new Vector3(2.0, 1.2, 2.0),
+            {name: 'flat_ball', type: 'sphere', position: new Vector3(2.5, 1.2, 2.0),
              scaling: new Vector3(2.4, 1.0, 2.4), color: new Color3(0.4, 0.3, 0.9),
              texture: checker_texture, specular: new Color3(0.9, 0.9, 0.9), shininess: 48,
              tex_scale: new Vector2(3.0, 2.0)},
@@ -376,6 +481,20 @@ class Renderer {
             model.material = materials['illum_' + this.shading_alg];
             current_scene.models.push(model);
         });
+
+        // Custom gem model - colored AND textured, stretched tall (non-uniform scaling)
+        let gem = createGemModel('gem', scene);
+        gem.position = new Vector3(0.0, 2.5, 4.5);
+        gem.scaling = new Vector3(1.0, 2.0, 1.0);
+        gem.metadata = {
+            mat_color: new Color3(0.3, 0.85, 0.6),
+            mat_texture: stripe_texture,
+            mat_specular: new Color3(0.8, 0.8, 0.8),
+            mat_shininess: 24,
+            texture_scale: new Vector2(8.0, 1.0)
+        }
+        gem.material = materials['illum_' + this.shading_alg];
+        current_scene.models.push(gem);
 
         // Animation function - called before each frame gets rendered
         scene.onBeforeRenderObservable.add(() => {
@@ -429,7 +548,6 @@ class Renderer {
     }
 
     setActiveLight(idx) {
-        console.log(idx);
         this.active_light = idx;
     }
 

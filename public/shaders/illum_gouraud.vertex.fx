@@ -27,13 +27,30 @@ out vec3 diffuse_illum;
 out vec3 specular_illum;
 
 void main() {
-    // Pass diffuse and specular illumination onto the fragment shader
+    // Vertex position and normal in world space
+    // inverse transpose keeps normals correct under non-uniform scaling
+    vec4 world_pos = world * vec4(position, 1.0);
+    vec3 P = world_pos.xyz;
+    vec3 N = normalize(transpose(inverse(mat3(world))) * normal);
+    vec3 V = normalize(camera_position - P);
+
+    // Illumination is computed per vertex, then interpolated across the triangle
     diffuse_illum = vec3(0.0, 0.0, 0.0);
     specular_illum = vec3(0.0, 0.0, 0.0);
+    for (int i = 0; i < num_lights; i++) {
+        vec3 L = normalize(light_positions[i] - P);
+        float n_dot_l = dot(N, L);
+        if (n_dot_l > 0.0) {
+            vec3 R = normalize(2.0 * n_dot_l * N - L);
+            float r_dot_v = max(dot(R, V), 0.0);
+            diffuse_illum += light_colors[i] * n_dot_l;
+            specular_illum += light_colors[i] * pow(r_dot_v, mat_shininess);
+        }
+    }
 
     // Pass vertex texcoord onto the fragment shader
-    model_uv = uv;
+    model_uv = uv * texture_scale;
 
     // Transform and project vertex from 3D world-space to 2D screen-space
-    gl_Position = projection * view * world * vec4(position, 1.0);
+    gl_Position = projection * view * world_pos;
 }
